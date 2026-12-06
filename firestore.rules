@@ -46,6 +46,80 @@ service cloud.firestore {
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.createdAt == request.time;
 
+
+      // 2030 policy workshop: role slots are unique per team.
+      function policyRole(r) {
+        return r in ['education', 'science', 'environment'];
+      }
+      function policyStudent() {
+        return request.auth != null && request.auth.token.firebase.sign_in_provider == 'anonymous';
+      }
+      function policyMemberPath(uid) {
+        return /databases/$(database)/documents/classes/$(code)/policyMembers/$(uid);
+      }
+      function policySlotPath(team, r) {
+        return /databases/$(database)/documents/classes/$(code)/policyTeams/$(team)/roles/$(r);
+      }
+      function policyTeam(team) {
+        return team is string && team.matches('^[1-9][0-9]?
+        allow get: if isStudent(uid) || ownsClass(code);
+        allow list: if ownsClass(code);
+        allow create: if isStudent(uid) && exists(/databases/$(database)/documents/classes/$(code))
+          && request.resource.data.keys().hasOnly(['sessionId', 'studentId', 'name', 'status', 'joinedAt'])
+          && request.resource.data.sessionId == code && request.resource.data.studentId == uid
+          && hasText(request.resource.data.name, 40)
+          && request.resource.data.status == 'playing' && request.resource.data.joinedAt == request.time;
+        allow update: if isStudent(uid) && resource.data.status == 'playing'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'submissionId', 'submittedAt', 'year', 'decisions', 'crisisHistory', 'finalReport', 'handover'
+          ])
+          && request.resource.data.status == 'submitted'
+          && request.resource.data.submissionId is string
+          && request.resource.data.submissionId.matches('^[0-9a-f-]{36}$')
+          && request.resource.data.submittedAt == request.time && request.resource.data.year == 2036
+          && request.resource.data.decisions is list && request.resource.data.decisions.size() == 5
+          && request.resource.data.crisisHistory is list && request.resource.data.crisisHistory.size() <= 2
+          && validReport(request.resource.data.finalReport) && validHandover(request.resource.data.handover);
+      }
+    }
+  }
+}
+);
+      }
+      function validTokens(t) {
+        return t is list && t.size() == 2
+          && t[0] is int && t[1] is int
+          && t[0] >= 0 && t[0] < 5 && t[1] >= 0 && t[1] < 5 && t[0] != t[1];
+      }
+      match /policyMembers/{uid} {
+        allow get: if isStudent(uid) || ownsClass(code);
+        allow list: if ownsClass(code);
+        allow create: if isStudent(uid)
+          && exists(/databases/$(database)/documents/classes/$(code))
+          && request.resource.data.keys().hasOnly(['team','name','role','tokens','joinedAt'])
+          && policyTeam(request.resource.data.team)
+          && hasText(request.resource.data.name, 40)
+          && policyRole(request.resource.data.role)
+          && request.resource.data.tokens == []
+          && request.resource.data.joinedAt == request.time
+          && getAfter(policySlotPath(request.resource.data.team, request.resource.data.role)).data.uid == uid;
+        allow update: if isStudent(uid)
+          && resource.data.tokens == []
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tokens'])
+          && validTokens(request.resource.data.tokens);
+      }
+      match /policyTeams/{team}/roles/{r} {
+        allow get, list: if ownsClass(code) || (policyStudent()
+          && policyTeam(team) && exists(/databases/$(database)/documents/classes/$(code)));
+        allow create: if policyStudent() && policyTeam(team) && policyRole(r)
+          && exists(/databases/$(database)/documents/classes/$(code))
+          && request.resource.data.keys().hasOnly(['uid'])
+          && request.resource.data.uid == request.auth.uid
+          && !exists(policyMemberPath(request.auth.uid))
+          && getAfter(policyMemberPath(request.auth.uid)).data.team == team
+          && getAfter(policyMemberPath(request.auth.uid)).data.role == r;
+      }
+
       match /students/{uid} {
         allow get: if isStudent(uid) || ownsClass(code);
         allow list: if ownsClass(code);
