@@ -50,6 +50,61 @@ service cloud.firestore {
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.createdAt == request.time;
 
+      function policyMember(uid) {
+        return /databases/$(database)/documents/classes/$(code)/policyMembers/$(uid);
+      }
+      function policySlot(team, role) {
+        return /databases/$(database)/documents/classes/$(code)/policyTeams/$(team)/roles/$(role);
+      }
+      function policyRole(role) {
+        return role in ['education', 'science', 'environment'];
+      }
+      function policyTeam(team) {
+        return team is string && team.matches('^[1-9][0-9]{0,8}$');
+      }
+      function validTokens(tokens) {
+        return tokens is list && tokens.size() == 2
+          && tokens[0] is int && tokens[0] >= 0 && tokens[0] < 5
+          && tokens[1] is int && tokens[1] >= 0 && tokens[1] < 5
+          && tokens[0] != tokens[1];
+      }
+      match /policyMembers/{uid} {
+        allow get: if isStudent(uid) || ownsClass(code);
+        allow list: if ownsClass(code);
+        allow create: if isStudent(uid)
+          && exists(/databases/$(database)/documents/classes/$(code))
+          && request.resource.data.keys().hasOnly(['team', 'name', 'role', 'tokens', 'joinedAt'])
+          && policyTeam(request.resource.data.team)
+          && hasText(request.resource.data.name, 40)
+          && request.resource.data.role == null && request.resource.data.tokens == []
+          && request.resource.data.joinedAt == request.time;
+        allow update: if isStudent(uid) && (
+          (resource.data.role == null
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+            && policyRole(request.resource.data.role)
+            && getAfter(policySlot(resource.data.team, request.resource.data.role)).data.uid == uid)
+          || (policyRole(resource.data.role) && resource.data.tokens == []
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tokens'])
+            && validTokens(request.resource.data.tokens))
+        );
+        allow delete: if ownsClass(code) && (
+          resource.data.role == null || !existsAfter(policySlot(resource.data.team, resource.data.role))
+        );
+      }
+      match /policyTeams/{team}/roles/{role} {
+        function sameTeam() {
+          return request.auth != null && isStudent(request.auth.uid)
+            && get(policyMember(request.auth.uid)).data.team == team;
+        }
+        allow get, list: if ownsClass(code) || sameTeam();
+        allow create: if sameTeam() && policyRole(role)
+          && request.resource.data.keys().hasOnly(['uid'])
+          && request.resource.data.uid == request.auth.uid
+          && get(policyMember(request.auth.uid)).data.role == null
+          && getAfter(policyMember(request.auth.uid)).data.role == role;
+        allow delete: if ownsClass(code) && !existsAfter(policyMember(resource.data.uid));
+      }
+
       match /students/{uid} {
         allow get: if isStudent(uid) || ownsClass(code);
         allow list: if ownsClass(code);

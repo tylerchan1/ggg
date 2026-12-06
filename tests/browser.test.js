@@ -26,13 +26,14 @@ async function runBrowser(callback, online = false) {
       const args = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
       let data;
       let error;
-      const [path, code, collection, id] = args.ref ?? [];
-      const prefix = code + '/' + collection + '/';
-      const key = prefix + id;
+      const [path, code, , id] = args.ref ?? [];
+      const key = args.ref?.slice(1).join('/');
+      const prefix = key + '/';
       if (method === 'get') data = path === 'teachers' ? { role: 'teacher' } : players.get(key);
       if (method === 'list') data = args.ref.length === 1
         ? [...sessions].filter(([, row]) => row.ownerId === args.owner)
         : [...players].filter(([stored]) => stored.startsWith(prefix)).map(([stored, row]) => [stored.slice(prefix.length), row]);
+      if (method === 'delete') players.delete(key);
       if (method === 'write') {
         if (path === 'classes' && !id) sessions.set(code, args.data);
         else if (!sessions.has(code)) error = 'permission-denied';
@@ -43,13 +44,13 @@ async function runBrowser(callback, online = false) {
       res.end(JSON.stringify({ data, error }));
       return;
     }
-    const file = pathname === '/' ? 'index.html' : pathname.slice(1);
+    const file = pathname.endsWith('/') ? pathname.slice(1) + 'index.html' : pathname.slice(1);
     if (file === 'config.js') {
       res.setHeader('Content-Type', mime.js);
       res.end(online ? "export const firebaseConfig={apiKey:'test', projectId:'test', appId:'test'};" : "export const firebaseConfig=null;");
       return;
     }
-    if (!/^(?:artwork\/)?[a-z.-]+$/.test(file)) { res.writeHead(404).end(); return; }
+    if (!/^(?:(?:artwork|policy2030)\/)?[a-z.-]+$/.test(file)) { res.writeHead(404).end(); return; }
     try {
       const bytes = await readFile(new URL('../' + file, import.meta.url));
       res.setHeader('Content-Type', mime[file.split('.').at(-1)] ?? 'text/plain');
@@ -82,6 +83,8 @@ async function mockOnline(context) {
         role, currentUser: JSON.parse(localStorage.getItem('auth:' + role)),
         authStateReady: async () => {},
       });
+      export const browserSessionPersistence = {};
+      export const setPersistence = async () => {};
       export const signInAnonymously = async auth => remember(auth, { uid: crypto.randomUUID(), isAnonymous: true });
       export const signInWithEmailAndPassword = async auth => remember(auth, { uid: 'teacher', isAnonymous: false });
       export const signOut = async auth => remember(auth, null);`,
@@ -91,34 +94,49 @@ async function mockOnline(context) {
         if (error) throw Object.assign(new Error(error), { code: error });
         return data;
       }
-      const document = (id, data) => ({ id, exists: () => Boolean(data), data: () => data });
+      const document = (ref, data) => ({
+        id: ref.at(-1), ref, exists: () => Boolean(data),
+        data: () => typeof data?.joinedAt === 'number' ? {
+          ...data, joinedAt: { toMillis: () => data.joinedAt, isEqual: other => other.toMillis() === data.joinedAt },
+        } : data,
+      });
       export const getFirestore = app => app;
-      export const doc = (_db, ...path) => path;
+      export const doc = (base, ...path) => Array.isArray(base) ? [...base, ...path] : path;
       export const collection = doc;
       export const where = (_key, _op, owner) => owner;
       export const query = (ref, owner) => ({ ref, owner });
       export const serverTimestamp = () => Date.now();
       export const getDocsFromServer = async args => ({
-        docs: (await request('list', args)).map(([id, data]) => document(id, { ...data, createdAt: { toMillis: () => data.createdAt } })),
+        docs: (await request('list', args)).map(([id, data]) => document([...args.ref, id], { ...data, createdAt: { toMillis: () => data.createdAt } })),
       });
-      export const getDocFromServer = async ref => document(ref.at(-1), await request('get', { ref }));
+      export const getDocFromServer = async ref => document(ref, await request('get', { ref }));
       export const setDoc = (ref, data) => request('write', { ref, data });
       export const runTransaction = async (_db, body) => {
         const writes = [];
         const write = (ref, data) => { writes.push({ ref, data }); };
-        const result = await body({ get: getDocFromServer, set: write, update: write });
-        for (const item of writes) await request('write', item);
+        const result = await body({ get: getDocFromServer, set: write, update: write, delete: ref => writes.push({ ref }) });
+        for (const item of writes) await request(item.data ? 'write' : 'delete', item);
         return result;
       };
       export function onSnapshot(ref, _options, onChange, onError) {
         const refresh = async () => {
           try {
-            onChange({ docs: (await request('list', { ref })).map(([id, data]) => document(id, data)), metadata: { fromCache: false } });
+            const metadata = { fromCache: false };
+            if (ref[2]?.startsWith('policy') && ref.length % 2 === 0) {
+              onChange({ ...await getDocFromServer(ref), metadata });
+            } else {
+              const docs = (await request('list', { ref })).map(([id, data]) => document([...ref, id], data));
+              onChange({ docs, size: docs.length, metadata });
+            }
           } catch (error) { onError(error); }
         };
         addEventListener('test-realtime', refresh);
         refresh();
-        return () => removeEventListener('test-realtime', refresh);
+        const timer = ref[2]?.startsWith('policy') && setInterval(refresh, 200);
+        return () => {
+          clearInterval(timer);
+          removeEventListener('test-realtime', refresh);
+        };
       }`,
   };
   await context.route('https://www.gstatic.com/firebasejs/**', route => route.fulfill({
@@ -348,5 +366,69 @@ test('수업 생성부터 학생 제출과 교사 결과 표시까지 확인한�
       await teacher.getByRole('button', { name: /같은 기기의 새 학생/ }).waitFor();
       assert.equal(await teacher.locator('.response-card').count(), 3);
       assert.deepEqual(errors, []);
+    }, true);
+  });
+
+test('위원회가 팀별 역할을 표시하고 선택 복원과 교사 초기화를 지원한다',
+  { skip: !binary && 'Chromium이 필요합니다.' }, async () => {
+    await runBrowser(async (browser, url) => {
+      const workshop = url + 'policy2030/';
+      async function open(query, options) {
+        const context = await browser.newContext(options);
+        await mockOnline(context);
+        const page = await context.newPage();
+        page.setDefaultTimeout(7000);
+        await page.goto(workshop + query);
+        return page;
+      }
+      async function enter(name, team) {
+        const page = await open('?code=AABB0011', { viewport: { width: 360, height: 740 } });
+        assert.equal(await page.getByLabel('수업 참여 코드').inputValue(), 'AABB0011');
+        await page.getByLabel('팀 번호').fill(team);
+        await page.getByLabel('이름 또는 별칭').fill(name);
+        await page.getByRole('button', { name: '입장하기' }).click();
+        await page.getByRole('heading', { name: '장관 역할 선택' }).waitFor();
+        return page;
+      }
+      const a = await enter('학생 A', '1');
+      await a.getByRole('button', { name: /교육부 장관.*선택 가능/ }).click();
+      await a.getByRole('heading', { name: '기술 토큰 선택' }).waitFor();
+      const b = await enter('학생 B', '1');
+      await b.getByRole('button', { name: /교육부 장관.*팀원이 선택함/ }).waitFor();
+      assert.equal(await b.getByRole('button', { name: /교육부 장관/ }).isDisabled(), true);
+      await b.getByRole('button', { name: /과학기술부 장관.*선택 가능/ }).click();
+      await b.getByRole('heading', { name: '기술 토큰 선택' }).waitFor();
+      const c = await enter('학생 C', '1');
+      await c.getByRole('button', { name: /환경부 장관.*선택 가능/ }).waitFor();
+      assert.equal(await c.locator('#roleList button:enabled').count(), 1);
+      const d = await enter('학생 D', '2');
+      await d.getByRole('button', { name: /환경부 장관.*선택 가능/ }).waitFor();
+      assert.equal(await d.locator('#roleList button:enabled').count(), 3);
+      const tokens = a.locator('#tokenList button');
+      assert.equal(await tokens.count(), 5);
+      assert.match(await tokens.first().textContent(), /공공 스마트 학습기기/);
+      await tokens.nth(0).click();
+      assert.equal(await a.locator('#confirm').isDisabled(), true);
+      await a.reload();
+      await a.getByText('1/2', { exact: true }).waitFor();
+      await tokens.nth(1).click();
+      await a.locator('#confirm').click();
+      await a.getByRole('heading', { name: '선택한 기술' }).waitFor();
+      await a.reload();
+      await a.getByRole('heading', { name: '선택한 기술' }).waitFor();
+      assert.equal(await a.locator('#finalList .token').count(), 2);
+      const teacher = await open('?teacher');
+      await teacher.getByLabel('교사 이메일').fill('teacher@example.test');
+      await teacher.getByLabel('비밀번호').fill('test-password');
+      await teacher.getByRole('button', { name: '로그인' }).click();
+      await teacher.getByText('참여 학생 4명', { exact: true }).waitFor();
+      await teacher.getByText(/학생 A.*공공 스마트 학습기기/).waitFor();
+      teacher.once('dialog', dialog => dialog.accept());
+      await teacher.getByRole('button', { name: '학생 A 참여 초기화' }).click();
+      await c.getByRole('button', { name: /교육부 장관.*선택 가능/ }).waitFor();
+      await a.getByRole('heading', { name: '수업 입장' }).waitFor();
+      await b.getByRole('button', { name: '다른 학생으로 참여' }).click();
+      await b.getByRole('heading', { name: '수업 입장' }).waitFor();
+      assert.equal(await b.getByLabel('이름 또는 별칭').inputValue(), '');
     }, true);
   });

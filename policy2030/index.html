@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>2030 미래교육 대응 대책위원회</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main>
+  <header>
+    <nav aria-label="참여 유형"><a href="./">학생 참여</a><a href="?teacher">교사 관리</a></nav>
+    <h1>2030 미래교육 대응 대책위원회</h1>
+    <ol id="steps" class="steps" aria-label="진행 단계">
+      <li>입장</li><li>역할 선택</li><li>기술 선택</li><li>최종 확인</li>
+    </ol>
+    <p id="identity"></p>
+  </header>
+  <p id="status" class="status" role="status"></p>
+  <button id="retry" class="secondary" hidden>다시 연결</button>
+  <div id="student">
+    <section id="join">
+      <h2>수업 입장</h2>
+      <p class="notice">기후위기로 폭염이 지속되면서 학생들의 등교가 어려워졌다. 학교는 AI 기반 원격교육을 확대했지만, 디지털 교육격차와 전력 소비 증가라는 새로운 문제가 발생했다.</p>
+      <form id="joinForm">
+        <label for="code">수업 참여 코드</label>
+        <input id="code" required maxlength="8" pattern="[A-Fa-f0-9]{8}" autocomplete="off">
+        <label for="team">팀 번호</label>
+        <input id="team" type="number" min="1" max="999999999" step="1" required>
+        <label for="name">이름 또는 별칭</label>
+        <input id="name" required maxlength="40" autocomplete="off">
+        <button class="full">입장하기</button>
+      </form>
+    </section>
+    <section id="roles" hidden>
+      <h2>장관 역할 선택</h2>
+      <p>같은 팀에서는 각 역할을 한 명만 맡을 수 있습니다.</p>
+      <div id="roleList" class="grid"></div>
+    </section>
+    <section id="tokens" hidden>
+      <div class="top"><h2>기술 토큰 선택</h2><output id="count" class="pill" aria-live="polite">0/2</output></div>
+      <p>자신의 부처가 보유할 기술 2개를 선택하세요. 이후 정책 토론에서 해당 기술이 채택될 수 있도록 도입 근거와 기대효과를 준비해야 합니다.</p>
+      <div id="tokenList" class="grid"></div>
+      <button id="confirm" class="full" disabled>선택 확정</button>
+    </section>
+    <section id="done" hidden>
+      <h2>선택한 기술</h2>
+      <div id="finalList" class="grid"></div>
+      <p class="notice">선택한 두 기술의 도입 근거와 기대효과를 개인 정책 제안서에 작성하세요. 정책 토론회에서는 전자기기를 사용할 수 없습니다.</p>
+    </section>
+    <button id="switchStudent" class="secondary" hidden>다른 학생으로 참여</button>
+  </div>
+  <section id="teacher" hidden>
+    <h2>교사 관리</h2>
+    <form id="teacherLogin">
+      <label for="email">교사 이메일</label>
+      <input id="email" type="email" autocomplete="username" required>
+      <label for="password">비밀번호</label>
+      <input id="password" type="password" autocomplete="current-password" required>
+      <button class="full">로그인</button>
+    </form>
+    <div id="teacherPanel" hidden>
+      <label for="classList">수업 선택</label>
+      <select id="classList"></select>
+      <p><a id="studentLink">학생 참여 링크</a></p>
+      <p id="total"></p>
+      <div id="teams" class="grid"></div>
+      <button id="logout" class="secondary">로그아웃</button>
+    </div>
+  </section>
+</main>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

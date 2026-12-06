@@ -13,7 +13,7 @@ function withTimeout(promise) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-async function client(role) {
+export async function client(role) {
   if (!onlineConfigured) throw new Error('Firebase 연결이 설정되지 않았습니다.');
   sdk ??= Promise.all([
     import(sdkUrl + 'firebase-app.js'),
